@@ -1,10 +1,14 @@
 [theme]
-base = "light"
-primaryColor = "#943c3c"
-backgroundColor = "#f7f5f2"
-secondaryBackgroundColor = "#edeae5"
-textColor = "#2c2c2c"
+base = "dark"
+primaryColor = "#2dd4bf"
+backgroundColor = "#0e1318"
+secondaryBackgroundColor = "#151c22"
+textColor = "#e6edf3"
 font = "sans serif"
 
 [client]
 toolbarMode = "minimal"
+
+[server]
+# local only: other people on your Wi-Fi can't open the app
+address = "localhost"

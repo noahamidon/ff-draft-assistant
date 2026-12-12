@@ -5,20 +5,24 @@ pick, the 2nd your round-2 pick, the 3rd your round-3 pick.
 
 Keeping is worth it only when the player is worth more than the pick you forfeit
 to keep him. Concretely, keeping k players means giving up the picks you would
-otherwise make in rounds 1..k, so:
+otherwise make in rounds 1..k. We draft each scenario out on the value board
+over your first 3 rounds (every keeper leaguewide off the board, keeper slots
+taking no player, players you don't keep back in the pool), so:
 
-    net_surplus(keep k) = sum(value of your best k keepers)
-                          - sum(value of the player you'd draft at your
-                                round-1..k picks, given every keeper leaguewide
-                                is already off the board)
+    net_surplus(keep k) = [your best k keepers + who you draft at your
+                           remaining keeper-round picks]
+                          - [who you draft at all of those picks keeping nobody]
 
-We evaluate k = 0,1,2,3 and recommend the k with the highest net surplus, and
-show each keeper's individual surplus versus the pick it costs. "Value" is VORP
-(replacement-aware), so it already reflects superflex + your scoring.
+The forfeited picks buy distinct players, and every scenario is scored over the
+same picks. We evaluate k = 0,1,2,3 and recommend the k with the highest net
+surplus, and show each keeper's surplus on top of the ones above him, next to
+the pick it costs. "Value" is VORP (replacement-aware), so it already reflects
+superflex + your scoring.
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Dict, List, Optional
 
@@ -80,6 +84,20 @@ class KeeperResult:
     recommended_keep: int
     per_keeper: pd.DataFrame       # each candidate vs the pick it would cost
     by_count: pd.DataFrame         # net surplus for keeping k = 0..3
+    seats_estimated: bool = False  # rival keeper slots inferred, not known
+
+
+def _expected_keepers_before(overall: int, team_count: int, counts: List[int]) -> float:
+    """Rival keeper slots expected before `overall` when only each rival's
+    keeper COUNT is known: a rival keeping c holds his round-1..c picks, so
+    every rival keeping >= r fills a slot in each earlier round r, and in this
+    round the ones keeping that deep sit before you in (your position - 1) of
+    the other team_count - 1 seats."""
+    rnd = (overall - 1) // team_count + 1
+    pos = overall - (rnd - 1) * team_count            # 1..team_count, snake rounds too
+    n_r = lambda r: sum(1 for c in counts if c >= r)  # noqa: E731
+    return (sum(n_r(r) for r in range(1, rnd))
+            + n_r(rnd) * (pos - 1) / max(1, team_count - 1))
 
 
 def evaluate_keepers(
@@ -92,6 +110,7 @@ def evaluate_keepers(
     value_col: str = "vorp",
     candidate_ids: Optional[List[str]] = None,
     other_keeper_overalls: Optional[List[int]] = None,
+    other_keeper_counts: Optional[List[int]] = None,
 ) -> KeeperResult:
     """Rank your keeper candidates and recommend how many to keep.
 
@@ -102,8 +121,22 @@ def evaluate_keepers(
                             Keepers burn picks, so FEWER live picks happen before
                             your slot -- meaning better players fall to you, which
                             raises your draft alternative and lowers keeper value.
-                            Without this we fall back to assuming a normal draft.
+                            Pass [] (not None) when seats are known and no rival keeps.
+    other_keeper_counts   : how many each rival keeps, for rivals whose seats are
+                            NOT in other_keeper_overalls; their slots are then
+                            estimated (KeeperResult.seats_estimated). With neither
+                            seats nor counts, the kept players are spread evenly
+                            over the rivals.
     my_slot               : your draft slot, 1..team_count
+
+    Each keep-k scenario is drafted out on the value board over the same picks
+    (your first max_keep rounds): keeper slots take no player, every live slot
+    takes the next player by value, and the candidates you don't keep go back
+    in the pool. net_surplus(k) is scenario k's value minus scenario 0's, so
+    the alternatives are distinct players and keeping one also shows its
+    knock-on effect on your later keeper-round picks. A row's surplus is what
+    keeping that candidate adds on top of the ones above him:
+    keeper_value - pick_value + knock_on.
     """
     if max_keep is None:
         max_keep = int(getattr(config, "keeper_rounds", 0) or 3)
@@ -111,65 +144,75 @@ def evaluate_keepers(
     if value_col not in players:
         players = add_vorp(players, config)
 
+    T = config.team_count
     other_keeper_ids = set(str(x) for x in (other_keeper_ids or set()))
-    okos = sorted(other_keeper_overalls) if other_keeper_overalls else None
+    okos = sorted(other_keeper_overalls) if other_keeper_overalls is not None else []
+    counts = [int(c) for c in (other_keeper_counts or []) if int(c) > 0]
+    estimated = bool(counts)
+    if other_keeper_overalls is None and other_keeper_counts is None and other_keeper_ids:
+        q, rem = divmod(len(other_keeper_ids), max(1, T - 1))   # spread evenly
+        counts = [q + 1] * rem + [q] * (T - 1 - rem)
+        counts = [c for c in counts if c > 0]
+        estimated = True
+
+    def keepers_before(o: int) -> float:
+        known = sum(1 for x in okos if x < o)
+        return known + (_expected_keepers_before(o, T, counts) if counts else 0.0)
 
     if candidate_ids:
         cands = players[players["player_id"].astype(str).isin([str(c) for c in candidate_ids])].copy()
     else:
         cands = players[players["name"].isin(candidate_names)].copy()
     cands = cands.sort_values(value_col, ascending=False).reset_index(drop=True)
+    n_keep = min(max_keep, len(cands))
 
     my_picks = pick_overall_numbers(my_slot, config.team_count, config.roster_size,
                                     getattr(config, "keeper_rounds", 0))
+    span = my_picks[:max_keep]                  # every scenario is scored over these picks
+    cand_ids = [str(x) for x in cands["player_id"]]
+    cand_vals = [float(v) for v in cands[value_col]]
+    pool_all = players[~players["player_id"].astype(str).isin(other_keeper_ids)]
+    pool_all = pool_all.sort_values(value_col, ascending=False)
+
+    totals, alts = [], []
+    for k in range(n_keep + 1):
+        kept = set(cand_ids[:k])
+        board = pool_all[~pool_all["player_id"].astype(str).isin(kept)].reset_index(drop=True)
+        vals = board[value_col].to_numpy(dtype=float)
+        names = board["name"].tolist()
+        total, last, row_alts = sum(cand_vals[:k]), -1, {}
+        for r in range(k, len(span)):
+            o = span[r]
+            # live picks before this one: every earlier slot, minus rival keeper
+            # slots and your own k keeper slots (all in earlier rounds)
+            live = int(math.floor((o - 1) - keepers_before(o) - k + 0.5))
+            idx = min(max(live, last + 1, 0), len(board) - 1) if len(board) else -1
+            last = idx
+            if idx >= 0:
+                total += float(vals[idx])
+                row_alts[r] = (names[idx], float(vals[idx]))
+        totals.append(total)
+        alts.append(row_alts)
+    net = [t - totals[0] for t in totals]
 
     per_rows = []
-    for i, row in cands.iterrows():
-        if i >= max_keep:
-            break
-        cost_round = i + 1                       # 1st keeper -> round 1, etc.
-        overall = my_picks[cost_round - 1]
-
-        # keeper-free pool = players still draftable (exclude all rivals' keepers
-        # and the keepers you're keeping in this scenario)
-        my_kept = {str(cands.iloc[j]["player_id"]) for j in range(cost_round)}
-        gone = other_keeper_ids | my_kept
-        pool = players[~players["player_id"].astype(str).isin(gone)]
-        pool = pool.sort_values(value_col, ascending=False).reset_index(drop=True)
-
-        # how many LIVE picks happen before your slot? Total prior picks minus
-        # the keeper slots sitting before you (rivals' + your own earlier keepers).
-        if okos is not None:
-            keepers_before = sum(1 for o in okos if o < overall) + (cost_round - 1)
-            live_before = max(0, (overall - 1) - keepers_before)
-        else:
-            live_before = overall - 1            # fallback: assume a full draft
-        idx = min(live_before, len(pool) - 1) if len(pool) else 0
-
-        alt = pool.iloc[idx] if len(pool) else None
-        alt_val = float(alt[value_col]) if alt is not None else 0.0
-        alt_name = alt["name"] if alt is not None else "(none)"
-        keeper_val = float(row[value_col])
+    for i in range(n_keep):
+        alt_name, alt_val = alts[i].get(i, ("(none)", 0.0))
         per_rows.append({
-            "keeper": row["name"],
-            "pos": row["pos"],
-            "keeper_value": round(keeper_val, 1),
-            "cost_round": cost_round,
-            "cost_pick": overall,
+            "keeper": cands.loc[i, "name"],
+            "pos": cands.loc[i, "pos"],
+            "keeper_value": round(cand_vals[i], 1),
+            "cost_round": i + 1,
+            "cost_pick": span[i],
             "best_available_there": alt_name,
             "pick_value": round(alt_val, 1),
-            "surplus": round(keeper_val - alt_val, 1),
+            "surplus": round(net[i + 1] - net[i], 1),
+            # what keeping him does to your later keeper-round picks (e.g. +X
+            # when you'd otherwise draft him back with one of them)
+            "knock_on": round((net[i + 1] - net[i]) - (cand_vals[i] - alt_val), 1),
         })
-
     per_keeper = pd.DataFrame(per_rows)
 
-    # net surplus for keeping exactly k (cumulative)
-    by_rows = [{"keep": 0, "net_surplus": 0.0}]
-    running = 0.0
-    for k in range(1, len(per_keeper) + 1):
-        running += per_keeper.iloc[k - 1]["surplus"]
-        by_rows.append({"keep": k, "net_surplus": round(running, 1)})
-    by_count = pd.DataFrame(by_rows)
-
+    by_count = pd.DataFrame([{"keep": k, "net_surplus": round(net[k], 1)} for k in range(n_keep + 1)])
     recommended = int(by_count.loc[by_count["net_surplus"].idxmax(), "keep"])
-    return KeeperResult(recommended, per_keeper, by_count)
+    return KeeperResult(recommended, per_keeper, by_count, estimated)

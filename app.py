@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 
 import pandas as pd
 import streamlit as st
@@ -31,124 +32,115 @@ st.set_page_config(page_title="Draft Assistant", layout="wide", page_icon="🏈"
 DATA_DIR = "data"
 
 # --------------------------------------------------------------------------
-# Theme -- warm editorial palette (Oswald, cream paper, earthy accents)
+# Theme -- dark "command center": slate surfaces, teal accent
 # --------------------------------------------------------------------------
 _THEME_CSS = """
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Oswald:wght@200;300;400;500;600;700&family=EB+Garamond:ital@0;1&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap');
 
 :root {
-    --paper:   #f7f5f2;
-    --panel:   #edeae5;
-    --panel-2: #f2ede6;
-    --ink:     #2c2c2c;
-    --muted:   #888;
-    --line:    #d4cec4;
-    --line-2:  #b5aea5;
-    --maroon:  #943c3c;
-    --green:   #3d6e4e;
-    --gold:    #9e862f;
-    --clay:    #b07348;
+    --bg:      #0e1318;
+    --panel:   #151c22;
+    --panel-2: #1a232b;
+    --ink:     #e6edf3;
+    --muted:   #8b96a1;
+    --faint:   #5d6873;
+    --line:    #232b33;
+    --line-2:  #2b343d;
+    --teal:    #2dd4bf;
+    --teal-ink:#5eead4;
+    --teal-bg: #12332f;
+    --amber:   #f0b429;
+    --red:     #f87171;
 }
 
 html, body, [class*="css"], .stApp, .block-container {
-    font-family: 'Oswald', sans-serif;
-    background-color: var(--paper);
+    font-family: 'Inter', sans-serif;
+    background-color: var(--bg);
     color: var(--ink);
 }
+.block-container { padding-top: 3.6rem; max-width: 1280px; }
+/* Streamlit's top header: keep its controls, drop the opaque bar */
+header[data-testid="stHeader"] { background: transparent; }
+[data-testid="stDecoration"] { display: none; }
+h1, h2, h3, h4 { font-family: 'Inter', sans-serif; color: var(--ink); font-weight: 600; }
+h3 { font-size: 1.15rem; }
 
-.block-container { padding-top: 2.2rem; max-width: 1250px; }
+/* top bar */
+.topbar { display:flex; align-items:baseline; gap:12px; margin-bottom:4px; }
+.topbar .title { font-size:1.35rem; font-weight:600; letter-spacing:.3px; }
+.topbar .title .accent { color: var(--teal-ink); }
+.topbar .sub { font-size:.85rem; color: var(--muted); }
 
-/* headings */
-h1, h2, h3, h4 { font-family: 'Oswald', sans-serif; letter-spacing: 1px; color: var(--ink); }
-h2 { font-weight: 600; }
-h3 { font-weight: 600; font-size: 1.25rem; }
+/* sidebar = nav rail */
+[data-testid="stSidebar"] { background: #0b1014; border-right: 1px solid var(--line); }
+[data-testid="stSidebar"] .nav-group {
+    font-size:.68rem; letter-spacing:1.5px; text-transform:uppercase;
+    color: var(--faint); margin: 14px 4px 4px;
+}
+[data-testid="stSidebar"] .stButton > button {
+    width: 100%; justify-content: flex-start; text-align: left;
+    background: transparent; border: none; color: #aab4be;
+    padding: 6px 10px; font-weight: 500; border-radius: 6px;
+}
+[data-testid="stSidebar"] .stButton > button:hover { background: var(--panel); color: var(--ink); }
+[data-testid="stSidebar"] .stButton > button[kind="primary"] { background: #16262a; color: var(--teal-ink); }
 
-/* hero */
-.hero { padding: 8px 0 22px; border-bottom: 1px solid var(--line); margin-bottom: 22px; }
-.hero-eyebrow {
-    font-size: 0.72rem; font-weight: 400; letter-spacing: 3px;
-    text-transform: uppercase; color: var(--muted); margin-bottom: 8px;
+/* league pills (horizontal radio) */
+div[data-testid="stRadio"] div[role="radiogroup"] { gap: 6px; flex-wrap: wrap; }
+div[data-testid="stRadio"] div[role="radiogroup"] > label {
+    border: 1px solid var(--line-2); border-radius: 999px; padding: 2px 12px;
+    color: var(--muted); background: transparent; margin: 0;
 }
-.hero-title {
-    font-size: 2.9rem; font-weight: 700; letter-spacing: 3px;
-    text-transform: uppercase; line-height: 1; margin: 0; color: var(--ink);
+div[data-testid="stRadio"] div[role="radiogroup"] > label > div:first-child { display: none; }
+div[data-testid="stRadio"] div[role="radiogroup"] > label {
+    display: flex; align-items: center; justify-content: center; text-align: center; min-width: 64px;
 }
-.hero-title .accent { color: var(--maroon); }
-.hero-sub { font-size: 0.95rem; font-weight: 300; color: #555; margin-top: 10px; }
-
-/* tabs -> elegant, letter-spaced, maroon active underline */
-.stTabs [data-baseweb="tab-list"] {
-    gap: 6px; border-bottom: 1px solid var(--line); background: transparent;
+div[data-testid="stRadio"] div[role="radiogroup"] > label > div:last-child,
+div[data-testid="stRadio"] div[role="radiogroup"] > label p { margin: 0 auto; padding-left: 0; text-align: center; width: 100%; }
+div[data-testid="stRadio"] div[role="radiogroup"] > label:has(input:checked) {
+    background: var(--teal-bg); color: var(--teal-ink); border-color: var(--teal-bg);
 }
-.stTabs [data-baseweb="tab"] {
-    height: 46px; padding: 0 22px; background: transparent;
-    font-family: 'Oswald', sans-serif; font-weight: 500; font-size: 0.82rem;
-    letter-spacing: 2px; text-transform: uppercase; color: var(--muted);
-    border-bottom: 2px solid transparent;
-}
-.stTabs [aria-selected="true"] { color: var(--maroon) !important; border-bottom: 2px solid var(--maroon) !important; }
-
-/* metrics -> warm cards */
-[data-testid="stMetric"] {
-    background: var(--panel); border: 1px solid var(--line);
-    border-radius: 8px; padding: 14px 16px;
-}
-[data-testid="stMetricLabel"] p {
-    font-size: 0.7rem !important; letter-spacing: 1.5px; text-transform: uppercase; color: var(--muted);
-}
-[data-testid="stMetricValue"] { font-weight: 600; color: var(--ink); }
 
 /* buttons */
-.stButton > button {
-    font-family: 'Oswald', sans-serif; font-weight: 500; letter-spacing: 1.5px;
-    text-transform: uppercase; font-size: 0.78rem; border-radius: 5px;
-    border: 1.5px solid var(--line-2); background: var(--panel-2); color: var(--ink);
-    transition: all 0.15s;
-}
-.stButton > button:hover { border-color: var(--maroon); color: var(--maroon); }
-.stButton > button[kind="primary"] { background: var(--maroon); border-color: var(--maroon); color: #fdf4e8; }
-.stButton > button[kind="primary"]:hover { background: #7d3232; color: #fdf4e8; }
+.stButton > button { border-radius: 6px; border: 1px solid var(--line-2); background: var(--panel); color: var(--ink); }
+.stButton > button:hover { border-color: var(--teal); color: var(--teal-ink); }
+.stButton > button[kind="primary"] { background: var(--teal); border-color: var(--teal); color: #06201c; }
+.stButton > button[kind="primary"]:hover { background: var(--teal-ink); color: #06201c; }
 
-/* section subheaders get a small maroon rule */
+/* metric tiles */
+[data-testid="stMetric"] { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+[data-testid="stMetricLabel"] p { font-size: .72rem !important; color: var(--muted); }
+[data-testid="stMetricValue"] { font-weight: 600; color: var(--ink); }
+
+/* section labels, cards */
 .section-label {
-    font-size: 0.72rem; font-weight: 500; letter-spacing: 2.5px; text-transform: uppercase;
-    color: var(--maroon); border-bottom: 1px solid var(--line); padding-bottom: 6px; margin: 6px 0 14px;
+    font-size: .72rem; font-weight: 500; letter-spacing: 1.5px; text-transform: uppercase;
+    color: var(--muted); border-bottom: 1px solid var(--line); padding-bottom: 6px; margin: 8px 0 12px;
 }
+.card { background: var(--panel); border-radius: 8px; padding: 10px 14px; margin-bottom: 10px; }
+.card.accent { border-left: 3px solid var(--teal); border-radius: 0 8px 8px 0; }
+.card.warn   { border-left: 3px solid var(--amber); border-radius: 0 8px 8px 0; }
+.card.bad    { border-left: 3px solid var(--red); border-radius: 0 8px 8px 0; }
+.card .k { font-size: .72rem; color: var(--muted); }
+.card .v { font-size: .95rem; color: var(--ink); }
+.card .s { font-size: .78rem; color: var(--muted); }
+.card.accent .s { color: var(--teal-ink); }
+.card.warn .s { color: var(--amber); }
+.card.bad .s { color: var(--red); }
 
-/* dataframes, inputs, expanders -> warm borders */
 [data-testid="stDataFrame"] { border: 1px solid var(--line); border-radius: 8px; }
-.stSelectbox div[data-baseweb="select"] > div, .stTextInput input, .stNumberInput input {
-    border-radius: 5px; border-color: var(--line-2);
-}
 [data-testid="stExpander"] { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
-[data-testid="stExpander"] summary { font-weight: 500; letter-spacing: 1px; }
-
-/* sidebar */
-[data-testid="stSidebar"] { background: #efe9e1; border-right: 1px solid var(--line); }
-[data-testid="stSidebar"] h1, [data-testid="stSidebar"] h2, [data-testid="stSidebar"] h3 {
-    font-size: 0.78rem; letter-spacing: 2px; text-transform: uppercase; color: var(--maroon);
-}
-
-/* alerts -> softer, on-theme */
-[data-testid="stNotificationContentSuccess"] { color: var(--green); }
-
-/* hide chrome for a cleaner, less "developer" feel */
 #MainMenu, footer { visibility: hidden; }
 </style>
 """
 st.markdown(_THEME_CSS, unsafe_allow_html=True)
 
 
-def hero(subtitle: str = "") -> None:
+def topbar(subtitle: str = "") -> None:
     st.markdown(
-        f"""
-        <div class="hero">
-          <div class="hero-eyebrow">Fantasy Draft Intelligence</div>
-          <div class="hero-title">Draft <span class="accent">War Room</span></div>
-          {f'<div class="hero-sub">{subtitle}</div>' if subtitle else ''}
-        </div>
-        """,
+        f'<div class="topbar"><span class="title">War <span class="accent">room</span></span>'
+        f'<span class="sub">{subtitle}</span></div>',
         unsafe_allow_html=True,
     )
 
@@ -168,7 +160,7 @@ def load_config() -> LeagueConfig:
     return LeagueConfig.from_yaml(yaml_path)
 
 
-@st.cache_data(show_spinner=False)
+@st.cache_data(show_spinner=False, max_entries=24)
 def load_players(path: str, cfg_key: str, _cfg: LeagueConfig, mtime: float) -> pd.DataFrame:
     return load_projections(path, _cfg)
 
@@ -186,7 +178,7 @@ CRED_KEYS = {"LEAGUE_ID": "league_id", "SEASON": "season", "SWID": "swid", "ESPN
 _LEAGUE_KEYS = ("state", "rosters", "keeper_result", "snapshot", "snapshot_error",
                 "my_team_id", "pick_order", "team_names", "apply_my_keepers",
                 "my_keepers_sel", "trade_partner", "trade_give", "trade_get", "_trade_loaded",
-                "trade_load", "ss_opp")
+                "trade_load", "trade_target", "offer_load", "_offer_loaded", "idea_load", "_idea_loaded")
 
 
 def get_cred(key: str, default: str = "") -> str:
@@ -196,55 +188,131 @@ def get_cred(key: str, default: str = "") -> str:
 
 def reset_league_state() -> None:
     for k in list(st.session_state.keys()):
-        if k in _LEAGUE_KEYS or str(k).startswith("keep_team_"):
+        if _is_league_key(k):
             del st.session_state[k]
 
 
-def connect(profile: dict, save_as: str = "") -> None:
-    """Connect to a league (raises on failure). Optionally save it as a profile."""
+def _is_league_key(k) -> bool:
+    return k in _LEAGUE_KEYS or str(k).startswith(("keep_team_", "ss_opp"))
+
+
+# Leagues loaded this session, so switching back is instant: name -> what
+# connect() put in the session, plus that league's in-progress work (draft
+# board, keeper picks, ...) parked while you're in another league.
+LEAGUE_CACHE_TTL = 15 * 60          # seconds before a cached league is re-pulled
+
+
+def _league_cache() -> dict:
+    return st.session_state.setdefault("_league_cache", {})
+
+
+def _park_current_league() -> None:
+    name = st.session_state.get("active_league")
+    entry = _league_cache().get(name)
+    if entry is not None:
+        entry["parked"] = {k: st.session_state[k] for k in list(st.session_state.keys())
+                           if _is_league_key(k) and k not in ("snapshot", "snapshot_error")}
+
+
+def _load_league(profile: dict) -> dict:
+    """Fetch a league from ESPN into a session entry (nothing in the session
+    changes until this succeeds)."""
+    from draftkit.espn_client import ESPNClient
     from draftkit.season import build_snapshot
+    creds = {f"cred_{e}": str(profile.get(k) or "").strip() for e, k in CRED_KEYS.items()}
+    creds["cred_SEASON"] = creds["cred_SEASON"] or "2026"
+    client = ESPNClient(int(creds["cred_LEAGUE_ID"] or 0), int(creds["cred_SEASON"]),
+                        swid=creds["cred_SWID"] or None, espn_s2=creds["cred_ESPN_S2"] or None)
+    entry = {"creds": creds, "loaded_at": time.time(), "parked": {}}
+    try:
+        snap = build_snapshot(client)           # one league call; settings, teams, draft order inside
+        entry.update(snapshot=snap, config=snap.config, scoring_items=dict(snap.scoring_items),
+                     pick_order=list(snap.pick_order),
+                     team_names={tid: t["name"] for tid, t in snap.teams.items()},
+                     my_team_id=profile.get("team_id") or snap.my_team_id, snapshot_error=None)
+    except PermissionError:
+        raise
+    except Exception as exc:  # noqa: BLE001 -- settings alone still power the draft tools
+        raw = client.raw_settings()
+        entry.update(snapshot=None, config=LeagueConfig.from_espn_settings(raw),
+                     scoring_items={int(i["statId"]): float(i.get("points", 0) or 0)
+                                    for i in raw.get("settings", {}).get("scoringSettings", {})
+                                    .get("scoringItems", []) or [] if "statId" in i},
+                     pick_order=list(raw.get("settings", {}).get("draftSettings", {}).get("pickOrder", [])),
+                     team_names=client.teams(), my_team_id=profile.get("team_id") or client.my_team_id(),
+                     snapshot_error=str(exc))
+    if entry["snapshot"] is not None and entry["my_team_id"]:
+        entry["snapshot"].my_team_id = int(entry["my_team_id"])
+    if entry["snapshot"] is None:
+        entry["loaded_at"] = 0.0            # degraded: re-pull next time instead of reusing
+    return entry
+
+
+def _activate(name: str, entry: dict) -> None:
+    """Swap a loaded league into the session in one step."""
     reset_league_state()
-    for env_key, pkey in CRED_KEYS.items():
-        st.session_state[f"cred_{env_key}"] = str(profile.get(pkey) or "").strip()
-    if not st.session_state["cred_SEASON"]:
-        st.session_state["cred_SEASON"] = "2026"
-    client = espn_client()
-    raw = client.raw_settings()
-    new_cfg = LeagueConfig.from_espn_settings(raw)
-    st.session_state.config = new_cfg
-    st.session_state.scoring_items = {
-        int(i["statId"]): float(i.get("points", 0) or 0)
-        for i in raw.get("settings", {}).get("scoringSettings", {}).get("scoringItems", []) or []
-        if "statId" in i}
-    order = list(raw.get("settings", {}).get("draftSettings", {}).get("pickOrder", []))
-    st.session_state.pick_order = order
-    st.session_state.team_names = client.teams()
-    tid = profile.get("team_id") or client.my_team_id()
+    st.session_state.update(entry["creds"])
+    st.session_state.config = entry["config"]
+    st.session_state.scoring_items = entry["scoring_items"]
+    st.session_state.pick_order = entry["pick_order"]
+    st.session_state.team_names = entry["team_names"]
+    tid = entry["my_team_id"]
     st.session_state.my_team_id = int(tid) if tid else None
-    if tid and int(tid) in order:
+    st.session_state.snapshot = entry["snapshot"]
+    if entry.get("snapshot_error"):
+        st.session_state.snapshot_error = entry["snapshot_error"]
+    for k, v in entry.get("parked", {}).items():       # restore that league's work
+        st.session_state[k] = v
+    if "state" not in entry.get("parked", {}) and tid and int(tid) in entry["pick_order"]:
         # applied before the seat widget renders on the next run
-        st.session_state._pending_my_slot = order.index(int(tid)) + 1
+        st.session_state._pending_my_slot = entry["pick_order"].index(int(tid)) + 1
     st.session_state.connected = True
-    st.session_state.active_league = save_as or profile.get("name") or f"League {profile.get('league_id')}"
+    st.session_state.active_league = name
+
+
+def connect(profile: dict, save_as: str = "", force: bool = True) -> None:
+    """Switch to a league (raises on failure, leaving the current league as it
+    was). A league loaded in the last LEAGUE_CACHE_TTL is reused unless
+    `force`. Optionally saves it as a profile."""
+    name = save_as or profile.get("name") or f"League {profile.get('league_id')}"
+    cache = _league_cache()
+    entry = cache.get(name)
+    fresh = entry is not None and time.time() - entry["loaded_at"] < LEAGUE_CACHE_TTL
+    if force or not fresh:
+        new = _load_league(profile)
+        if entry is not None and not save_as:
+            new["parked"] = entry.get("parked", {})       # keep that league's work on refresh
+        entry = new
+    _park_current_league()
+    cache[name] = entry
+    _activate(name, entry)
     if save_as:
         prof = {k: st.session_state[f"cred_{e}"] for e, k in CRED_KEYS.items()}
         prof["team_id"] = st.session_state.my_team_id
         profiles.upsert(save_as, prof)
+
+
+def switch_league(name: str) -> None:
+    """League pill callback: runs before the page draws, so one run, no flash."""
+    saved = profiles.load()["leagues"]
+    if name not in saved or name == st.session_state.get("active_league"):
+        return
     try:
-        st.session_state.snapshot = build_snapshot(client)
-    except Exception as exc:  # noqa: BLE001 -- draft tools still work
-        st.session_state.snapshot = None
-        st.session_state.snapshot_error = str(exc)
+        connect(dict(saved[name], name=name), force=False)
+        profiles.set_active(name)
+        st.session_state.pop("switch_error", None)
+    except Exception as exc:  # noqa: BLE001
+        st.session_state.switch_error = f"Couldn't connect to {name}: {exc}"
 
 
 def refresh_snapshot() -> None:
-    from draftkit.season import build_snapshot
+    """Re-pull the active league from ESPN, keeping your in-progress work."""
+    name = st.session_state.get("active_league")
+    saved = profiles.load()["leagues"]
+    if name not in saved:
+        return
     try:
-        snap = build_snapshot(espn_client())
-        if st.session_state.get("my_team_id") and snap.my_team_id is None:
-            snap.my_team_id = st.session_state.my_team_id
-        st.session_state.snapshot = snap
-        st.session_state.pop("snapshot_error", None)
+        connect(dict(saved[name], name=name), force=True)
     except Exception as exc:  # noqa: BLE001
         st.session_state.snapshot_error = str(exc)
 
@@ -300,127 +368,171 @@ def seat_name(seat: int) -> str:
     return f"Seat {seat}"
 
 # --------------------------------------------------------------------------
-# Sidebar
+# Navigation (sidebar rail) -- only the selected page is computed
 # --------------------------------------------------------------------------
-st.sidebar.header("League")
+SEASON_PAGES = ["Lineup", "Waivers", "Trades", "Outlook"]
+DRAFT_PAGES = ["Draft board", "Keepers", "League"]
 _saved = profiles.load()
-if _saved["leagues"]:
-    _names = list(_saved["leagues"])
-    _cur = st.session_state.get("active_league")
-    _choice = st.sidebar.selectbox(
-        "Saved leagues", _names,
-        index=_names.index(_cur) if _cur in _names else 0,
-        key=f"league_switch_{_cur}",
-    )
-    if _choice != _cur and st.sidebar.button(f"Switch to {_choice}", type="primary"):
-        try:
-            with st.spinner(f"Connecting to {_choice}..."):
-                connect(dict(_saved["leagues"][_choice], name=_choice))
-            profiles.set_active(_choice)
-            st.rerun()
-        except Exception as exc:  # noqa: BLE001
-            st.sidebar.error(f"Couldn't connect to {_choice}: {exc}")
+if "page" not in st.session_state:
+    st.session_state.page = "Lineup" if (_saved["leagues"] or is_connected()) else "Settings"
 
+
+def _go(p: str) -> None:
+    st.session_state.page = p
+
+
+for _group, _pages in (("Season", SEASON_PAGES), ("Draft", DRAFT_PAGES), ("", ["Settings"])):
+    if _group:
+        st.sidebar.markdown(f'<div class="nav-group">{_group}</div>', unsafe_allow_html=True)
+    else:
+        st.sidebar.markdown('<div class="nav-group">&nbsp;</div>', unsafe_allow_html=True)
+    for _p in _pages:
+        st.sidebar.button(_p, key=f"nav_{_p}", on_click=_go, args=(_p,),
+                          type="primary" if st.session_state.page == _p else "secondary")
+page = st.session_state.page
+
+st.sidebar.markdown('<div class="nav-group">League settings</div>', unsafe_allow_html=True)
 snap = st.session_state.get("snapshot")
+_settings_box = st.sidebar.expander("Team, sources, keepers", expanded=False)
 if snap is not None and snap.teams:
-    _tids = sorted(snap.teams)
-    _mine = st.session_state.get("my_team_id") or snap.my_team_id
-    _sel = st.sidebar.selectbox(
-        "Your team", _tids, index=_tids.index(_mine) if _mine in _tids else 0,
-        format_func=snap.team_name,
-        help="Auto-detected from your SWID when you own a team in this league.",
-    )
-    if _sel != _mine:
-        st.session_state.my_team_id = int(_sel)
+    with _settings_box:
+        _tids = sorted(snap.teams)
+        _mine = st.session_state.get("my_team_id") or snap.my_team_id
+        _sel = st.selectbox(
+            "Your team", _tids, index=_tids.index(_mine) if _mine in _tids else 0,
+            format_func=snap.team_name,
+            help="Auto-detected from your SWID when you own a team in this league.",
+        )
+        if _sel != _mine:
+            st.session_state.my_team_id = int(_sel)
+            _al = st.session_state.get("active_league")
+            if _al in _saved["leagues"]:
+                profiles.upsert(_al, dict(_saved["leagues"][_al], team_id=int(_sel)), make_active=False)
+        snap.my_team_id = int(_sel)
+        from draftkit.season import apply_model
+        from draftkit.sources import SOURCE_LABELS, SOURCES
+        _src = st.multiselect(
+            "Projection sources", list(SOURCES), default=list(snap.sources),
+            format_func=SOURCE_LABELS.get,
+            help="Blended with equal weight — averaging sources beats any single one.",
+        ) or ["espn"]
+        if tuple(s for s in SOURCES if s in _src) != snap.sources:
+            apply_model(snap, _src)
+
+        # keeper league settings (ESPN's keeper count by default; saved per league)
+        from draftkit.season import set_keepers
         _al = st.session_state.get("active_league")
-        if _al in _saved["leagues"]:
-            profiles.upsert(_al, dict(_saved["leagues"][_al], team_id=int(_sel)), make_active=False)
-    snap.my_team_id = int(_sel)
-    from draftkit.season import apply_model
-    from draftkit.sources import SOURCE_LABELS, SOURCES
-    _src = st.sidebar.multiselect(
-        "Projection sources", list(SOURCES), default=list(snap.sources),
-        format_func=SOURCE_LABELS.get,
-        help="Blended with equal weight — averaging sources beats any single one.",
-    ) or ["espn"]
-    if tuple(s for s in SOURCES if s in _src) != snap.sources:
-        apply_model(snap, _src)
-    _cov = snap.source_coverage
-    st.sidebar.caption(f"Matched players — Sleeper {_cov.get('sleeper', 0)}, "
-                       f"FantasyPros {_cov.get('fantasypros', 0)}"
-                       + (f" · ⚠️ {', '.join(snap.source_errors)} unavailable" if snap.source_errors else ""))
-    if st.sidebar.button("Refresh league data", help="Re-pull rosters, projections, waivers."):
-        with st.spinner("Refreshing from ESPN..."):
-            refresh_snapshot()
-        st.rerun()
-    st.sidebar.caption(f"Week {snap.week} · updated "
-                       f"{pd.Timestamp(snap.fetched_at, unit='s').tz_localize('UTC').tz_convert('America/New_York'):%a %-I:%M %p}")
+        _prof = _saved["leagues"].get(_al, {})
+        _k = st.number_input(
+            "Keepers per team", min_value=0, max_value=6, step=1,
+            value=int(_prof.get("keepers") if _prof.get("keepers") is not None else getattr(cfg, "keeper_future", cfg.keeper_rounds) or 0),
+            key=f"keepers_{_al}",
+            help="0 = not a keeper league. Keeper i costs your round-i pick.",
+        )
+        _w = snap.keeper_weight
+        if _k:
+            _w = st.slider(
+                "Next season's weight", 0.0, 1.0, step=0.1,
+                value=float(_prof.get("keeper_weight") if _prof.get("keeper_weight") is not None else 0.5),
+                key=f"keeper_w_{_al}",
+                help="How much next season's keeper value counts against this season's "
+                     "points in trades and waivers. 0 = win now, 1 = next year matters as much.",
+            )
+        if (_k, _w) != (snap.keepers, snap.keeper_weight):
+            set_keepers(snap, _k, _w)
+            if _al in _saved["leagues"]:
+                profiles.upsert(_al, dict(_prof, keepers=int(_k), keeper_weight=float(_w)),
+                                make_active=False)
+        _cov = snap.source_coverage
+        st.caption(f"Matched players — Sleeper {_cov.get('sleeper', 0)}, "
+                   f"FantasyPros {_cov.get('fantasypros', 0)}"
+                           + (f" · ⚠️ {', '.join(snap.source_errors)} unavailable" if snap.source_errors else ""))
+        st.caption(f"Week {snap.week} · updated "
+                           f"{pd.Timestamp(snap.fetched_at, unit='s').tz_localize('UTC').tz_convert('America/New_York'):%a %-I:%M %p}")
 my_tid = snap.my_team_id if snap is not None else None
 
-with st.sidebar.expander("League rules"):
-    st.code(cfg.summary(), language=None)
+# always available (also when the last pull failed, so you can retry)
+if is_connected() and st.sidebar.button("Refresh league data",
+                                         help="Re-pull rosters, projections, waivers and injuries."):
+    with st.spinner("Refreshing from ESPN..."):
+        refresh_snapshot()
+    st.rerun()
 
-st.sidebar.header("Projections")
-proj_source = st.sidebar.radio(
-    "Source",
-    ["CSV file", "Consensus (pull live)", "ESPN (pull live)"],
-    help="Consensus averages ESPN, Sleeper (RotoWire) and FantasyPros, scored to "
-         "your league. ESPN pulls ESPN's league-scored projections + ADP only.",
-)
+with _settings_box:
+    st.caption("League rules")
+    st.code(cfg.summary(), language=None)
 
 proj_default = os.path.join(DATA_DIR, "projections.csv")
 if not os.path.exists(proj_default):
     proj_default = os.path.join(DATA_DIR, "projections.sample.csv")
-proj_path = st.sidebar.text_input("Projections CSV", value=proj_default)
+proj_path = st.session_state.get("proj_path", proj_default)
 
-if proj_source != "CSV file":
-    if st.sidebar.button(f"Pull {proj_source.split(' (')[0]} projections now"):
-        if not is_connected():
-            st.sidebar.error("Connect first in the Settings tab.")
-        else:
-            try:
-                dfp = espn_client().projections(limit=500)
-                if not dfp.empty and proj_source.startswith("Consensus"):
-                    from draftkit.sources import consensus_season
-                    dfp = consensus_season(dfp, int(get_cred("SEASON", "2026") or 2026),
-                                           st.session_state.get("scoring_items", {}), cfg.ppr)
-                    for src, err in dfp.attrs.get("errors", {}).items():
-                        st.sidebar.warning(f"{src} unavailable ({err}); blended the rest.")
-                if dfp.empty:
-                    st.sidebar.error("ESPN returned no players. Tell me and I'll adjust.")
-                else:
-                    dfp.to_csv(os.path.join(DATA_DIR, "projections.csv"), index=False)
-                    st.sidebar.success(f"Pulled {len(dfp)} players. Saved to projections.csv.")
-                    st.rerun()
-            except Exception as exc:  # noqa: BLE001
-                st.sidebar.error(f"Pull failed: {exc}")
-
+# your seat lives in "seat": a widget's state is dropped on pages that don't show it
 if "_pending_my_slot" in st.session_state:
-    st.session_state.my_slot = st.session_state.pop("_pending_my_slot")
-st.session_state.my_slot = min(max(int(st.session_state.get("my_slot", 1)), 1), cfg.team_count)
-my_seat = st.sidebar.number_input(
-    "Your draft seat", min_value=1, max_value=cfg.team_count, step=1, key="my_slot",
-)
+    st.session_state.seat = st.session_state.pop("_pending_my_slot")
+st.session_state.seat = min(max(int(st.session_state.get("seat", 1)), 1), cfg.team_count)
 
-st.sidebar.header("Simulation")
-use_sim = st.sidebar.checkbox("Use Monte Carlo (stronger)", value=True)
-n_sims = st.sidebar.slider("Sims per candidate", 30, 300, 80, step=10)
-n_cands = st.sidebar.slider("Candidates simulated", 4, 12, 6, step=1)
-sim_lookahead = st.sidebar.slider(
-    "Only simulate within N picks of your turn", 1, 40, 10, step=1,
-    help="When you're further away than this, the fast VORP/VONA board is shown "
-         "instead — no need to simulate a pick that's 30 slots off.",
-)
-defense = st.sidebar.slider(
-    "Draft defense (depth / blocking)", 0.0, 0.5, 0.15, step=0.05,
-    help="Small bonus for scarce, high-value players even if they'd sit your "
-         "bench — insurance value and denying rivals. Kept a fraction so it "
-         "never outweighs filling your own starters. 0 = pure lineup optimization.",
-)
+# draft-only controls (defaults when you're on an in-season page)
+use_sim, n_sims, n_cands, sim_lookahead, defense = True, 80, 6, 10, 0.15
+if page in DRAFT_PAGES:
+    st.sidebar.markdown('<div class="nav-group">Draft settings</div>', unsafe_allow_html=True)
+    def _seat_changed() -> None:            # callbacks run before the rerun
+        st.session_state.seat = int(st.session_state.my_slot)
 
-if st.sidebar.button("Reset draft"):
-    st.session_state.pop("state", None)
-    st.rerun()
+    st.session_state.my_slot = st.session_state.seat
+    st.sidebar.number_input("Your draft seat", min_value=1, max_value=cfg.team_count,
+                            step=1, key="my_slot", on_change=_seat_changed)
+
+    with st.sidebar.expander("Projections"):
+        proj_source = st.radio(
+            "Source",
+            ["CSV file", "Consensus (pull live)", "ESPN (pull live)"],
+            help="Consensus averages ESPN, Sleeper (RotoWire) and FantasyPros, scored to "
+                 "your league. ESPN pulls ESPN's league-scored projections + ADP only.",
+        )
+        proj_path = st.text_input("Projections CSV", value=proj_path)
+        st.session_state.proj_path = proj_path
+        if proj_source != "CSV file" and st.button(f"Pull {proj_source.split(' (')[0]} projections now"):
+            if not is_connected():
+                st.error("Connect first in Settings.")
+            else:
+                try:
+                    dfp = espn_client().projections(limit=500)
+                    if not dfp.empty and proj_source.startswith("Consensus"):
+                        from draftkit.sources import consensus_season
+                        dfp = consensus_season(dfp, int(get_cred("SEASON", "2026") or 2026),
+                                               st.session_state.get("scoring_items", {}), cfg.ppr)
+                        for src, err in dfp.attrs.get("errors", {}).items():
+                            st.warning(f"{src} unavailable ({err}); blended the rest.")
+                    if dfp.empty:
+                        st.error("ESPN returned no players. Tell me and I'll adjust.")
+                    else:
+                        dfp.to_csv(os.path.join(DATA_DIR, "projections.csv"), index=False)
+                        st.session_state.proj_path = os.path.join(DATA_DIR, "projections.csv")
+                        st.success(f"Pulled {len(dfp)} players. Saved to projections.csv.")
+                        st.rerun()
+                except Exception as exc:  # noqa: BLE001
+                    st.error(f"Pull failed: {exc}")
+
+    with st.sidebar.expander("Simulation"):
+        use_sim = st.checkbox("Use Monte Carlo (stronger)", value=True)
+        n_sims = st.slider("Sims per candidate", 30, 300, 80, step=10)
+        n_cands = st.slider("Candidates simulated", 4, 12, 6, step=1)
+        sim_lookahead = st.slider(
+            "Only simulate within N picks of your turn", 1, 40, 10, step=1,
+            help="When you're further away than this, the fast VORP/VONA board is shown "
+                 "instead — no need to simulate a pick that's 30 slots off.",
+        )
+        defense = st.slider(
+            "Draft defense (depth / blocking)", 0.0, 0.5, 0.15, step=0.05,
+            help="Small bonus for scarce, high-value players even if they'd sit your "
+                 "bench — insurance value and denying rivals. Kept a fraction so it "
+                 "never outweighs filling your own starters. 0 = pure lineup optimization.",
+        )
+    if st.sidebar.button("Reset draft"):
+        st.session_state.pop("state", None)
+        st.rerun()
+my_seat = st.session_state.seat
 
 # players
 try:
@@ -429,6 +541,10 @@ try:
 except Exception as exc:  # noqa: BLE001
     st.error(f"Could not load projections from {proj_path}: {exc}")
     st.stop()
+if page in DRAFT_PAGES:
+    from draftkit.projections import coverage_warnings
+    for _w in coverage_warnings(players, cfg):
+        st.warning(f"Projections: {_w}")
 
 # draft state -- rebuilt when the league changes; changing your seat keeps
 # picks and keepers (they're recorded by seat, not by "you")
@@ -442,10 +558,10 @@ state.my_team = int(my_seat)
 # Cached simulation -- only recomputes when the draft actually changes.
 # Editing keepers / switching tabs hits the cache and returns instantly.
 # --------------------------------------------------------------------------
-@st.cache_data(show_spinner=False)
-def cached_sim(sig: str, _state, _players, _cfg, n_sims: int, n_cands: int):
+@st.cache_data(show_spinner=False, max_entries=24)
+def cached_sim(sig: str, _state, _players, _cfg, n_sims: int, n_cands: int, defense: float = 0.0):
     from draftkit.recommender import candidate_pool
-    cands = candidate_pool(_state, _players, _cfg, n_cands)
+    cands = candidate_pool(_state, _players, _cfg, n_cands, defense=defense)
     if cands.empty:
         return cands
     return simulate_candidates(
@@ -459,17 +575,31 @@ def sim_signature() -> str:
     drafted = ",".join(sorted(state.drafted_ids))
     reserved = ",".join(sorted(f"{p.overall}:{p.player_id}" for p in state.reserved_picks))
     supp = ",".join(sorted(suppressed_positions(state, cfg)))
-    return f"{cfg_signature(cfg)}|{drafted}|{reserved}|{state.my_team}|{n_sims}|{n_cands}|{len(players)}|{round(float(players['proj'].sum()),1)}|{supp}"
+    return (f"{cfg_signature(cfg)}|{drafted}|{reserved}|{state.my_team}|{n_sims}|{n_cands}|"
+            f"{defense}|{len(players)}|{round(float(players['proj'].sum()), 1)}|{supp}")
 
 # --------------------------------------------------------------------------
 # Hero + tabs
 # --------------------------------------------------------------------------
-hero(f"{cfg.name} · {cfg.team_count}-team {'superflex ' if cfg.superflex else ''}"
-     f"league · you draft at seat {int(my_seat)}")
+_tc1, _tc2 = st.columns([2, 3])
+with _tc1:
+    topbar(f"{cfg.name} · Week {snap.week}" if snap is not None else cfg.name)
+with _tc2:
+    if _saved["leagues"]:
+        _names = list(_saved["leagues"])
+        _cur = st.session_state.get("active_league")
+        if st.session_state.get("league_pills") != _cur and _cur in _names:
+            st.session_state.league_pills = _cur          # keep the pills in sync with the session
+        if st.session_state.get("league_pills") not in _names:
+            st.session_state.league_pills = _names[0]
+        st.radio("League", _names, horizontal=True, label_visibility="collapsed", key="league_pills",
+                 on_change=lambda: switch_league(st.session_state.league_pills))
+        if st.session_state.get("switch_error"):
+            st.error(st.session_state.pop("switch_error"))
 
 if not is_connected():
     st.warning(
-        "**Not connected to ESPN.** Open the **Settings** tab to paste your "
+        "**Not connected to ESPN.** Open **Settings** to paste your "
         "league ID and cookies — then your real league, rosters, and team "
         "names load. Until then you're seeing placeholder settings."
     )
@@ -481,27 +611,23 @@ if st.session_state.get("snapshot_error"):
     st.warning(f"League connected, but in-season data didn't load: "
                f"{st.session_state.snapshot_error}. Try **Refresh league data** in the sidebar.")
 
-(tab_lineup, tab_waivers, tab_trades, tab_outlook,
- tab_draft, tab_keepers, tab_league, tab_settings) = st.tabs(
-    ["Start / Sit", "Waivers", "Trades", "Outlook",
-     "Draft board", "Keepers", "League & rosters", "Settings"]
-)
-
 import season_ui  # noqa: E402
 
-with tab_lineup:
+if page in SEASON_PAGES:
+    season_ui.render_tiles(snap, my_tid)
+if page == "Lineup":
     season_ui.render_start_sit(snap, my_tid)
-with tab_waivers:
+elif page == "Waivers":
     season_ui.render_waivers(snap, my_tid)
-with tab_trades:
+elif page == "Trades":
     season_ui.render_trades(snap, my_tid)
-with tab_outlook:
+elif page == "Outlook":
     season_ui.render_outlook(snap, my_tid)
 
 # ==========================================================================
 # TAB 4 -- SETTINGS (credentials entered here, held only in memory)
 # ==========================================================================
-with tab_settings:
+if page == "Settings":
     section("Connect to ESPN")
     st.markdown(
         "Paste your league ID and cookies below. Tick **Remember** to save the league "
@@ -599,7 +725,7 @@ with tab_settings:
 # ==========================================================================
 # TAB 1 -- DRAFT BOARD
 # ==========================================================================
-with tab_draft:
+if page == "Draft board":
     state.auto_fill_keepers()   # consume any leading keeper slots first
     if state.keeper_total:
         st.caption(f"🔒 {state.keeper_total} keepers locked in — off the board and "
@@ -625,58 +751,61 @@ with tab_draft:
     near_turn = my_turn or state.picks_until_my_turn() <= sim_lookahead
     if use_sim and my_turn and state.next_overall <= state.total_picks:
         with st.spinner("Simulating the rest of the draft..."):
-            sim_results = cached_sim(sim_signature(), state, players, cfg, n_sims, n_cands)
+            sim_results = cached_sim(sim_signature(), state, players, cfg, n_sims, n_cands, defense)
 
     # main board = the ON-CLOCK team's perspective
     board = build_board(state, players, cfg, sim_results, team=on_clock, defense=defense)
 
-    # confidence: P(this candidate is the best pick), from the simulation spread
-    probs = {}
+    # confidence: P(this candidate is the best pick), from paired simulations
+    # plus model error. The board keeps build_board's order (simulated value;
+    # near-ties broken by the roster-aware score, which carries the defense dial).
+    probs, verdict = {}, {}
     if sim_results is not None and not sim_results.empty:
-        from draftkit.simulation import pick_probabilities
+        from draftkit.simulation import pick_probabilities, pick_verdict
         probs = pick_probabilities(sim_results)
-        # rank by confidence, with a small draft-defense nudge (scarce/high-value
-        # players get a minor bump even if bench-bound). Defense is capped small,
-        # so a genuine starter's confidence still dominates the #1 slot.
-        vmax = max(float(board["vorp"].clip(lower=0).max()), 1.0)
-        board["_conf"] = board["player_id"].astype(str).map(probs)
-        bench_only = board["bench_only"] if "bench_only" in board else 0.0
-        board["_def"] = defense * (board["vorp"].clip(lower=0) / vmax) * bench_only
-        board["_rank"] = board["_conf"].fillna(-1.0) + board["_def"].fillna(0.0)
-        board = board.sort_values("_rank", ascending=False).drop(
-            columns=["_conf", "_def", "_rank"]).reset_index(drop=True)
+        verdict = pick_verdict(sim_results)
 
     left, right = st.columns([3, 2])
 
     _POS_COLORS = {
-        "QB": "#3d6e4e", "RB": "#943c3c", "WR": "#9e862f",
-        "TE": "#b07348", "K": "#6b6b6b", "IDP": "#4a6670", "DST": "#6b6b6b",
+        "QB": "#5eead4", "RB": "#f87171", "WR": "#fbbf24",
+        "TE": "#fb923c", "K": "#94a3b8", "IDP": "#7dd3fc", "DST": "#94a3b8",
     }
 
     with left:
         section("Recommended picks")
-        if board.empty:
+        if state.next_overall > state.total_picks:
             st.info("Draft complete.")
+        elif board.empty:
+            st.info("Nothing to recommend right now: the players left are deferred K/DST/IDP "
+                    "(offered in the last rounds) or your projections ran out.")
         else:
             top = board.head(8).copy()
             top["confidence"] = top["player_id"].astype(str).map(probs).astype(float) * 100
 
-            # colored top-pick banner
+            # top-pick banner: the edge over the runner-up in season points
             tr = board.iloc[0]
-            conf = probs.get(str(tr["player_id"]))
-            if conf is not None:
-                pct = conf * 100
-                color = "#3d6e4e" if pct >= 70 else ("#9e862f" if pct >= 45 else "#943c3c")
-                verdict = ("clear pick" if pct >= 70 else
-                           "lean" if pct >= 45 else "close call")
+            if verdict:
+                label = verdict["label"]
+                color = {"clear": "#2dd4bf", "lean": "#f0b429"}.get(label, "#f87171")
+                names = dict(zip(board["player_id"].astype(str), board["name"]))
+                if verdict.get("runner_up") is None:
+                    detail = "the only candidate simulated"
+                elif label == "toss-up":
+                    tied = [names.get(p, p) for p in verdict["near"] if names.get(p, p) != tr["name"]]
+                    detail = "about even with " + (", ".join(tied) or "the next option")
+                else:
+                    detail = (f"+{verdict['gap']:.0f} ± {verdict['se']:.0f} season pts over "
+                              f"{names.get(verdict['runner_up'], 'the next option')} "
+                              f"(~{verdict['gap'] / 17:.1f}/wk)")
                 st.markdown(
                     f"<div style='padding:12px 16px;border-left:5px solid {color};"
-                    f"background:#f2ede6;border-radius:6px;margin-bottom:12px;'>"
+                    f"background:#151c22;border-radius:6px;margin-bottom:12px;'>"
                     f"<span style='font-size:0.7rem;letter-spacing:2px;text-transform:"
-                    f"uppercase;color:#888;'>Top pick · {verdict}</span><br>"
+                    f"uppercase;color:#8b96a1;'>Top pick · {label}</span><br>"
                     f"<span style='font-size:1.4rem;font-weight:700;color:{color};'>"
-                    f"{tr['name']}</span> <span style='color:#555;'>({tr['pos']}, "
-                    f"{tr['team']}) — {pct:.0f}% confidence</span></div>",
+                    f"{tr['name']}</span> <span style='color:#aab4be;'>({tr['pos']}, "
+                    f"{tr['team']}) — {detail}</span></div>",
                     unsafe_allow_html=True,
                 )
 
@@ -695,14 +824,14 @@ with tab_draft:
                 if pd.isna(v):
                     return ""
                 frac = min(max(v / 100.0, 0), 1)
-                return f"background-color: rgba(61,110,78,{0.12 + 0.55 * frac:.2f}); font-weight:600"
+                return f"background-color: rgba(45,212,191,{0.12 + 0.55 * frac:.2f}); font-weight:600"
 
             try:
-                sty = display.style
+                sty = display.style.format(precision=1)
                 if "confidence" in display:
                     sty = sty.map(_conf_bg, subset=["confidence"]).format({"confidence": "{:.0f}%"})
                 sty = sty.map(
-                    lambda v: f"color:{_POS_COLORS.get(v, '#2c2c2c')}; font-weight:600",
+                    lambda v: f"color:{_POS_COLORS.get(v, '#e6edf3')}; font-weight:600",
                     subset=["pos"],
                 )
                 st.dataframe(sty, use_container_width=True, hide_index=True)
@@ -712,13 +841,14 @@ with tab_draft:
                         lambda v: "" if pd.isna(v) else f"{v:.0f}%")
                 st.dataframe(display, use_container_width=True, hide_index=True)
 
+        if state.next_overall <= state.total_picks:
             st.markdown("**Draft a player** — defaults to the top pick; "
                         "type to search, Enter to select, then Record. "
                         "Applies to the team on the clock.")
             avail_df = state.available(players).copy()
             # order the list by the recommendation ranking so the #1 pick is the
             # default; gated/late players fall to the end but stay searchable.
-            order_index = {str(pid): i for i, pid in enumerate(board["player_id"].tolist())}
+            order_index = {str(pid): i for i, pid in enumerate(board["player_id"].tolist())} if not board.empty else {}
             avail_df["_ord"] = avail_df["player_id"].astype(str).map(
                 lambda p: order_index.get(p, 10 ** 9))
             pick_pool = avail_df.sort_values(["_ord", "adp"])
@@ -727,17 +857,18 @@ with tab_draft:
                 for _, r in pick_pool.iterrows()
             }
             opt_labels = list(options.keys())
-            with st.form("draft_form"):
-                chosen = st.selectbox("Player", opt_labels, index=0)
-                submitted = st.form_submit_button("Record pick", type="primary")
-            if submitted and chosen:
-                pid = options[chosen]
-                row = players.loc[players["player_id"] == pid].iloc[0].to_dict()
-                state.record_pick(row)
-                st.rerun()
-            if st.button("Undo last pick"):
-                state.undo()
-                st.rerun()
+            if opt_labels:
+                with st.form("draft_form"):
+                    chosen = st.selectbox("Player", opt_labels, index=0)
+                    submitted = st.form_submit_button("Record pick", type="primary")
+                if submitted and chosen:
+                    pid = options[chosen]
+                    row = players.loc[players["player_id"] == pid].iloc[0].to_dict()
+                    state.record_pick(row)
+                    st.rerun()
+        if st.button("Undo last pick"):
+            state.undo()
+            st.rerun()
 
     with right:
         # Your recommendation, always from your roster's view. On your turn the
@@ -756,10 +887,14 @@ with tab_draft:
                 # exactly the main board's top 5, in the same order, with the
                 # odds each falls back to your next pick appended.
                 cand = my_board.head(5).copy().reset_index(drop=True)
+                take = str(board.iloc[0]["player_id"]) if not board.empty else None
                 avail_map = availability_until(
                     state, players, cfg, look_pick, cand["player_id"].tolist(), n_sims=250,
+                    take_now=take,
                 )
                 cand["avail"] = cand["player_id"].astype(str).map(avail_map).fillna(1.0) * 100
+                if take is not None:     # the player you take now isn't "available next"
+                    cand = cand[cand["player_id"].astype(str) != take].reset_index(drop=True)
             else:
                 cand = my_board.head(10).copy().reset_index(drop=True)
                 avail_map = availability_until(
@@ -774,35 +909,39 @@ with tab_draft:
                 cand = cand.sort_values("priority", ascending=False).head(5).reset_index(drop=True)
 
             if my_turn:
-                st.caption(f"Draft now (main panel), but here's how likely each "
-                           f"is to fall back to your next pick (#{look_pick}). "
-                           f"Grab the ones that won't.")
+                st.caption(f"Assuming you take {board.iloc[0]['name']} now, here's how likely "
+                           f"each other target is to last to your next pick (#{look_pick}). "
+                           f"Rivals draft near ADP, with a spread that widens later in the draft.")
             else:
                 st.caption(f"Your next pick is #{look_pick} "
                            f"({state.picks_until_my_turn()} away). "
-                           f"“Avail” = chance they're still there, if rivals draft like this model.")
+                           f"“Avail” = chance they're still there, with rivals drafting near ADP "
+                           f"(spread widens later in the draft) and filling their needs.")
 
-            t0 = cand.iloc[0]
-            st.markdown(
-                f"<div style='padding:10px 14px;border-left:4px solid #943c3c;"
-                f"background:#f2ede6;border-radius:6px;margin-bottom:8px;'>"
-                f"<span style='font-size:0.65rem;letter-spacing:2px;text-transform:"
-                f"uppercase;color:#888;'>{'Grab now' if float(t0['avail'])<55 else 'Top target'}</span><br>"
-                f"<span style='font-size:1.1rem;font-weight:700;color:#943c3c;'>"
-                f"{t0['name']}</span> <span style='color:#555;'>({t0['pos']}) · "
-                f"{float(t0['avail']):.0f}% avail next</span></div>",
-                unsafe_allow_html=True,
-            )
+            if cand.empty:
+                st.caption("No other targets to show.")
+            else:
+                t0 = cand.iloc[0]
+                st.markdown(
+                    f"<div style='padding:10px 14px;border-left:4px solid #f87171;"
+                    f"background:#151c22;border-radius:6px;margin-bottom:8px;'>"
+                    f"<span style='font-size:0.65rem;letter-spacing:2px;text-transform:"
+                    f"uppercase;color:#8b96a1;'>{'Grab now' if float(t0['avail'])<55 else 'Top target'}</span><br>"
+                    f"<span style='font-size:1.1rem;font-weight:700;color:#f87171;'>"
+                    f"{t0['name']}</span> <span style='color:#aab4be;'>({t0['pos']}) · "
+                    f"{float(t0['avail']):.0f}% avail next</span></div>",
+                    unsafe_allow_html=True,
+                )
 
-            mini = cand[["name", "pos", "avail"]].copy()
-            try:
-                msty = mini.style.map(
-                    lambda v: f"color:{_POS_COLORS.get(v, '#2c2c2c')};font-weight:600",
-                    subset=["pos"]).format({"avail": "{:.0f}%"})
-                st.dataframe(msty, use_container_width=True, hide_index=True)
-            except Exception:
-                mini["avail"] = mini["avail"].map(lambda v: f"{v:.0f}%")
-                st.dataframe(mini, use_container_width=True, hide_index=True)
+                mini = cand[["name", "pos", "avail"]].copy()
+                try:
+                    msty = mini.style.map(
+                        lambda v: f"color:{_POS_COLORS.get(v, '#e6edf3')};font-weight:600",
+                        subset=["pos"]).format({"avail": "{:.0f}%"})
+                    st.dataframe(msty, use_container_width=True, hide_index=True)
+                except Exception:
+                    mini["avail"] = mini["avail"].map(lambda v: f"{v:.0f}%")
+                    st.dataframe(mini, use_container_width=True, hide_index=True)
 
         section("Your roster")
         mine = state.my_roster()
@@ -811,7 +950,7 @@ with tab_draft:
             rdf = pd.DataFrame([{"round": p.round, "player": p.name, "pos": p.pos} for p in mine])
             try:
                 rsty = rdf.style.map(
-                    lambda v: f"color:{_POS_COLORS.get(v, '#2c2c2c')}; font-weight:600",
+                    lambda v: f"color:{_POS_COLORS.get(v, '#e6edf3')}; font-weight:600",
                     subset=["pos"])
                 st.dataframe(rsty, use_container_width=True, hide_index=True)
             except Exception:
@@ -821,8 +960,8 @@ with tab_draft:
                            for p in mine]
             lineup_val = optimal_lineup_value(roster_rows, cfg)
             st.markdown(
-                f"<div style='padding:10px 14px;background:#3d6e4e;border-radius:6px;"
-                f"color:#fdf4e8;'><span style='font-size:0.7rem;letter-spacing:2px;"
+                f"<div style='padding:10px 14px;background:#2dd4bf;border-radius:6px;"
+                f"color:#06201c;'><span style='font-size:0.7rem;letter-spacing:2px;"
                 f"text-transform:uppercase;opacity:0.85;'>Starting lineup value</span>"
                 f"<br><span style='font-size:1.6rem;font-weight:700;'>{lineup_val:.0f}"
                 f" pts</span></div>",
@@ -847,9 +986,9 @@ with tab_draft:
             st.dataframe(board[cols].round(1), use_container_width=True, hide_index=True)
 
 # ==========================================================================
-# TAB 3 (part A) -- LEAGUE & ROSTERS : draft log
+# LEAGUE -- draft log
 # ==========================================================================
-with tab_league:
+if page == "League":
     section("Draft log")
     if state.picks:
         log = pd.DataFrame(
@@ -863,7 +1002,7 @@ with tab_league:
 # ==========================================================================
 # TAB 2 -- KEEPERS
 # ==========================================================================
-with tab_keepers:
+if page == "Keepers":
     section("Keeper board")
     st.caption(
         "Keeping costs your round-1/2/3 picks (1st/2nd/3rd keeper). Load every "
@@ -883,7 +1022,7 @@ with tab_keepers:
         )
         if st.button("Load all rosters from ESPN"):
             if not is_connected():
-                st.error("Connect first in the Settings tab.")
+                st.error("Connect first in Settings.")
             else:
                 try:
                     client = espn_client()
@@ -921,7 +1060,7 @@ with tab_keepers:
             return pid
         return projname_to_pid.get(_norm_name(player.get("name", "")))
 
-    _looks_sample = bool(players["name"].str.match(r"^(QB|RB|WR|TE|K|DST)\d+$").all())
+    _looks_sample = bool(players["name"].str.match(r"^(QB|RB|WR|TE|K|DST|IDP)\d+$").all())
     st.info(
         f"Projections loaded: **{len(players)}** players "
         f"({'⚠️ SAMPLE data — pull ESPN projections in the sidebar' if _looks_sample else 'real names ✓'}).  "
@@ -956,7 +1095,7 @@ with tab_keepers:
     st.caption("For each rival, search and add the player(s) they've kept. "
                "Nothing recalculates until you press Compute.")
     if not st.session_state.get("pick_order"):
-        st.warning("Pull league settings in the Settings tab so teams map to draft "
+        st.warning("Pull league settings in Settings so teams map to draft "
                    "seats — needed to place rival keepers on the board correctly.")
     others = [t for t in team_ids if t != int(my_team_id)]
     with st.form("keepers_form"):
@@ -971,6 +1110,7 @@ with tab_keepers:
     if submitted:
         other_keeper_ids: set = set()
         other_keeper_overalls: list = []
+        unseated_counts: list = []        # rivals whose draft seat isn't known
         labels = []
         order = st.session_state.get("pick_order", [])
         from draftkit.keepers import pick_overall_numbers
@@ -985,17 +1125,22 @@ with tab_keepers:
                 seat = order.index(tid) + 1
                 other_keeper_overalls += pick_overall_numbers(
                     seat, cfg.team_count, cfg.roster_size, cfg.keeper_rounds)[:c]
+            elif c:
+                unseated_counts.append(c)
 
         if my_candidate_ids:
             from draftkit.keepers import evaluate_keepers
             res = evaluate_keepers(
                 [], players, cfg, int(my_slot_val),
                 other_keeper_ids=other_keeper_ids, candidate_ids=my_candidate_ids,
-                other_keeper_overalls=other_keeper_overalls or None,
+                # seats known: pass the exact slots, even if nobody keeps ([])
+                other_keeper_overalls=other_keeper_overalls if order else None,
+                other_keeper_counts=unseated_counts or None,
             )
             st.session_state.keeper_result = {
                 "per": res.per_keeper, "by": res.by_count,
                 "keep": res.recommended_keep, "labels": labels,
+                "seats_estimated": bool(getattr(res, "seats_estimated", False)),
             }
         else:
             st.session_state.keeper_result = None
@@ -1010,8 +1155,13 @@ with tab_keepers:
         st.dataframe(kr["per"], use_container_width=True, hide_index=True)
         st.markdown("**Net surplus by number kept** (pick the peak):")
         st.dataframe(kr["by"], use_container_width=True, hide_index=True)
-        st.caption("Positive surplus = the player is worth more than the pick you "
-                   "give up. Values are VORP, so superflex + your scoring are baked in.")
+        st.caption("Surplus = keeper value − the value of the player you'd draft with that "
+                   "pick + knock-on (keeping him changes who's left for your later keeper-round "
+                   "picks). Positive = worth more than the pick. Values are VORP, so superflex "
+                   "and your scoring are baked in.")
+        if kr.get("seats_estimated"):
+            st.caption("⚠️ Some rivals' draft seats aren't known, so their keeper slots were "
+                       "estimated. Pull league settings in Settings for exact slots.")
 
     # ---- apply keepers to the draft board ---------------------------------
     section("Lock keepers into the draft")
@@ -1056,7 +1206,7 @@ with tab_keepers:
         st.session_state.state = new_state
         msg = (f"Locked in {applied} keepers across {len(keeper_slots)} teams. "
                f"They're off the board and hold each team's early picks. "
-               f"Head to the Draft board tab.")
+               f"Head to Draft board.")
         if missing_seat:
             msg += (f"  ⚠️ Couldn't place: {', '.join(missing_seat)} "
                     f"(no draft seat — pull league settings).")
@@ -1064,9 +1214,15 @@ with tab_keepers:
         st.rerun()
 
 # ==========================================================================
-# TAB 3 (part B) -- LEAGUE & ROSTERS : loaded rosters
+# LEAGUE -- loaded rosters
 # ==========================================================================
-with tab_league:
+if page == "League":
+    rosters = st.session_state.get("rosters", {})
+    my_team_id = int(st.session_state.get("my_team_id") or 0)
+
+    def _tname(tid: int) -> str:
+        return st.session_state.team_names.get(tid, f"Team {tid}")
+
     if rosters:
         section("Loaded rosters")
         for tid in sorted(rosters):

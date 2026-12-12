@@ -55,15 +55,24 @@ _POS_ID = {1: "QB", 2: "RB", 3: "WR", 4: "TE", 5: "K", 16: "DST"}
 _IDP_SLOTS = {8, 9, 10, 11, 12, 13, 14, 15}
 
 
-def player_pos(player: dict) -> Optional[str]:
-    """Our position label for an ESPN player object (IDP if defense-eligible)."""
-    if set(player.get("eligibleSlots", []) or []) & _IDP_SLOTS:
+def player_pos(player: dict, idp: bool = True) -> Optional[str]:
+    """Our position label for an ESPN player object (IDP if defense-eligible).
+    Pass idp=False for a league that starts no IDP: a two-way player (WR/CB)
+    then keeps his offensive position, since that's the only way he scores."""
+    off = _POS_ID.get(player.get("defaultPositionId"))
+    if set(player.get("eligibleSlots", []) or []) & _IDP_SLOTS and (idp or off is None):
         return "IDP"
-    return _POS_ID.get(player.get("defaultPositionId"))
+    return off
 
 
 def pro_team_abbrev(pro_team_id) -> str:
     return _PRO_TEAM.get(pro_team_id, str(pro_team_id))
+
+
+# One pooled HTTP session for every request: reuses TCP/TLS connections, and is
+# safe for the concurrent GETs build_snapshot makes.
+_SESSION = requests.Session()
+_SESSION.mount("https://", requests.adapters.HTTPAdapter(pool_connections=4, pool_maxsize=16))
 
 
 class ESPNClient:
@@ -99,7 +108,7 @@ class ESPNClient:
         headers = {"User-Agent": "Mozilla/5.0 (draftkit)"}
         if fantasy_filter is not None:
             headers["X-Fantasy-Filter"] = json.dumps(fantasy_filter)
-        resp = requests.get(
+        resp = _SESSION.get(
             url,
             params=params,
             cookies=self._cookies,
@@ -131,7 +140,7 @@ class ESPNClient:
             _READS_HOST
             + f"/apis/v3/games/ffl/seasons/{self.year}/players?view=players_wl"
         )
-        resp = requests.get(
+        resp = _SESSION.get(
             url,
             params={"scoringPeriodId": 0, "view": "kona_player_info"},
             cookies=self._cookies,
@@ -297,14 +306,19 @@ class ESPNClient:
         }}
         return self._get(["kona_playercard"], {"scoringPeriodId": week}, xff)
 
-    def raw_free_agents(self, week: int, limit: int = 200) -> dict:
-        """Free agents + players on waivers, most-owned first."""
+    def raw_free_agents(self, week: int, limit: int = 200,
+                        slot_ids: Optional[List[int]] = None) -> dict:
+        """Free agents + players on waivers, most-owned first. `slot_ids`
+        limits it to players eligible for those lineup slots (ESPN slot ids,
+        e.g. [0] for QB)."""
         xff = {"players": {
             "filterStatus": {"value": ["FREEAGENT", "WAIVERS"]},
             "limit": int(limit),
             "sortPercOwned": {"sortPriority": 1, "sortAsc": False},
             "filterStatsForTopScoringPeriodIds": self._stats_filter(week),
         }}
+        if slot_ids:
+            xff["players"]["filterSlotIds"] = {"value": [int(i) for i in slot_ids]}
         return self._get(["kona_player_info"], {"scoringPeriodId": week}, xff)
 
     def raw_pro_schedule(self) -> dict:

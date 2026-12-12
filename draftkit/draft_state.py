@@ -92,11 +92,21 @@ class DraftState:
         return [o for o in range(1, self.total_picks + 1)
                 if self.team_on_clock(o) == self.my_team and o not in res]
 
-    def _my_live_picks_from_now(self):
+    def live_picks_of(self, team: int, start: Optional[int] = None):
+        """A seat's live (non-keeper) overall picks from `start` (default: the
+        pick on the clock now), in order."""
         res = self.reserved_overalls
-        for o in range(self.next_overall, self.total_picks + 1):
-            if self.team_on_clock(o) == self.my_team and o not in res:
+        first = self.next_overall if start is None else max(1, start)
+        for o in range(first, self.total_picks + 1):
+            if self.team_on_clock(o) == team and o not in res:
                 yield o
+
+    def next_live_pick_after(self, team: int, after: int) -> Optional[int]:
+        """The seat's first live pick strictly after overall pick `after`."""
+        return next(self.live_picks_of(team, after + 1), None)
+
+    def _my_live_picks_from_now(self):
+        return self.live_picks_of(self.my_team)
 
     def my_next_pick(self) -> Optional[int]:
         return next(self._my_live_picks_from_now(), None)

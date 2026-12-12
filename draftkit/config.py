@@ -92,6 +92,7 @@ class LeagueConfig:
     scoring: Dict[str, float] = field(default_factory=dict)
     superflex: bool = False
     keeper_rounds: int = 0          # leading non-snaking (linear) rounds
+    keeper_future: int = 0          # keepers allowed into NEXT season's draft
 
     # -- derived ------------------------------------------------------------
     @property
@@ -140,6 +141,7 @@ class LeagueConfig:
             (int(f["count"]), set(f["eligible"]))
             for f in raw.get("flex_slots", [])
         ]
+        keeper_rounds = int(raw.get("keeper_rounds", 0))
         return cls(
             name=raw.get("name", "My League"),
             team_count=int(raw["team_count"]),
@@ -148,7 +150,8 @@ class LeagueConfig:
             bench=int(raw.get("bench", 6)),
             scoring={k: float(v) for k, v in raw.get("scoring", {}).items()},
             superflex=bool(raw.get("superflex", False)),
-            keeper_rounds=int(raw.get("keeper_rounds", 0)),
+            keeper_rounds=keeper_rounds,
+            keeper_future=int(raw.get("keeper_future", keeper_rounds)),
         )
 
     @classmethod
@@ -172,7 +175,8 @@ class LeagueConfig:
 
         starters: Dict[str, int] = {p: 0 for p in POSITIONS}
         flex_slots: List[Tuple[int, Set[str]]] = []
-        bench = 0
+        # a league can really have no bench; 6 only when the slot isn't listed
+        bench = int(slot_counts.get("20", slot_counts.get(20, 6)) or 0)
         superflex = False
         idp_starters = 0
 
@@ -181,9 +185,7 @@ class LeagueConfig:
             count = int(count)
             if count <= 0:
                 continue
-            if slot_id in (20, 21):        # bench / IR
-                if slot_id == 20:
-                    bench = count
+            if slot_id in (20, 21):        # bench (read above) / IR
                 continue
             if slot_id in ESPN_IDP_SLOTS:  # individual defensive players
                 idp_starters += count
@@ -198,26 +200,40 @@ class LeagueConfig:
 
         starters["IDP"] = idp_starters
 
-        # scoring: list of {statId, points}
+        # scoring: list of {statId, points}. Added up, since a league can score
+        # the same thing twice (per-yard and "1 point every N yards"); a bucket
+        # id counts as pts/N per yard (whole buckets per game make that a
+        # little high: about half a bucket per game).
+        from .sources import _YARD_BUCKETS          # local import: keeps config light
+        sleeper_to_label = {"pass_yd": "pass_yds", "rush_yd": "rush_yds", "rec_yd": "rec_yds"}
         scoring: Dict[str, float] = {}
         for item in settings.get("scoringSettings", {}).get("scoringItems", []):
             sid = int(item.get("statId", -1))
             pts = float(item.get("points", 0.0))
             if sid in SCORING_STAT_LABELS:
-                scoring[SCORING_STAT_LABELS[sid]] = pts
+                label = SCORING_STAT_LABELS[sid]
+                scoring[label] = scoring.get(label, 0.0) + pts
+            elif sid in _YARD_BUCKETS and pts:
+                key, per = _YARD_BUCKETS[sid]
+                label = sleeper_to_label[key]
+                scoring[label] = scoring.get(label, 0.0) + pts / per
 
         if not flex_slots:
             flex_slots = [(0, set())]
 
-        keeper_rounds = int(settings.get("draftSettings", {}).get("keeperCount", 0) or 0)
+        draft = settings.get("draftSettings", {}) or {}
+        keeper_rounds = int(draft.get("keeperCount", 0) or 0)
+        future = draft.get("keeperCountFuture")
+        keeper_future = keeper_rounds if future is None else int(future or 0)
 
         return cls(
             name=name,
             team_count=team_count,
             starters=starters,
             flex_slots=flex_slots,
-            bench=bench or 6,
+            bench=bench,
             scoring=scoring,
             superflex=superflex,
             keeper_rounds=keeper_rounds,
+            keeper_future=keeper_future,
         )

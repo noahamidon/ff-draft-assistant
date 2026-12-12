@@ -24,7 +24,7 @@ import os
 from typing import Dict, Optional
 
 PROFILE_PATH = os.path.join("config", "leagues.local.json")
-FIELDS = ("league_id", "season", "swid", "espn_s2", "team_id")
+FIELDS = ("league_id", "season", "swid", "espn_s2", "team_id", "keepers", "keeper_weight")
 
 
 def _empty() -> dict:

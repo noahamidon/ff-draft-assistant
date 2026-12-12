@@ -114,6 +114,39 @@ def load_projections(
     return df[cols].sort_values("proj", ascending=False).reset_index(drop=True)
 
 
+def coverage_warnings(players: pd.DataFrame, config: LeagueConfig) -> List[str]:
+    """Ways this projection pool can't support a full draft for `config`.
+
+    The board offers K/DST only in the last two rounds (IDP in the last five)
+    and only while the team is still short a starter there, so a draft spends
+    at most each team's K/DST/IDP starters on them, and no more than fit in
+    those windows. Every other pick has to be QB/RB/WR/TE: with fewer than
+    that, the board empties mid-draft even though kickers and defenses
+    remain. Each started K/DST/IDP needs a player per team, and a league that
+    starts IDP needs IDP rows at all.
+    """
+    total = config.team_count * config.roster_size
+    pos = players["pos"].value_counts()
+    out: List[str] = []
+    if len(players) < total:
+        out.append(f"Only {len(players)} players for a {total}-pick draft.")
+    late = {"K": 2, "DST": 2, "IDP": 5}  # rounds from the end (recommender.suppressed_positions)
+    starts = {p: config.starters.get(p, 0) for p in late}
+    # per team: its starters, capped so the picks inside the last w rounds fit in w
+    per_team = min([sum(starts.values())] +
+                   [w + sum(n for p, n in starts.items() if late[p] > w) for w in set(late.values())])
+    deferred = config.team_count * per_team
+    offense = int(sum(n for p, n in pos.items() if p not in late))
+    if offense < total - deferred:
+        out.append(f"Only {offense} QB/RB/WR/TE for {total - deferred} non-K/DST/IDP picks: "
+                   f"the board will run dry before the draft ends.")
+    for p in ("K", "DST", "IDP"):
+        need = config.team_count * config.starters.get(p, 0)
+        if need and int(pos.get(p, 0)) < need:
+            out.append(f"{int(pos.get(p, 0))} {p} in the projections; the league starts {need}.")
+    return out
+
+
 def blend_projections(frames: List[pd.DataFrame], weights: Optional[List[float]] = None) -> pd.DataFrame:
     """Average `proj`/`adp`/`std` across sources, joined on player_id."""
     if len(frames) == 1:
